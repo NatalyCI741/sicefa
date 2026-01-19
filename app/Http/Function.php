@@ -61,6 +61,13 @@ function getSectorsOrderedByName(){
 }
 /* Obtner el rol a partir del nombre de la ruta */
 function getRoleRouteName($route_name) {
+    // Si el usuario es superadmin o coordinador académico en rutas de SIGAC, usar academic_coordination
+    if (Auth::check() && (strpos($route_name, 'sigac.') === 0 || strpos($route_name, 'cefa.sigac.') === 0)) {
+        if (checkRol('superadmin') || checkRol('sigac.academic_coordinator')) {
+            return 'academic_coordination';
+        }
+    }
+    
     $firstDotPosition = strpos($route_name, '.');
     if ($firstDotPosition !== false) {
         $secondDotPosition = strpos($route_name, '.', $firstDotPosition + 1);

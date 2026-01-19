@@ -500,9 +500,14 @@
             }
 
             var authUser = <?= json_encode($user); ?>;
+            var userHasRole = <?= json_encode($rol); ?>;
 
             @if(auth()->check())
-                var url = "{{ route('sigac.'. getRoleRouteName(Route::currentRouteName()) .'.programming.management.search') }}";
+                @if(checkRol('sigac.academic_coordinator') || checkRol('superadmin'))
+                    var url = "{{ route('sigac.academic_coordination.programming.management.search') }}";
+                @else
+                    var url = "{{ route('sigac.'. getRoleRouteName(Route::currentRouteName()) .'.programming.management.search') }}";
+                @endif
             @else  
                 var url = "{{ route('cefa.sigac.programming.management.search') }}";
             @endif
@@ -517,9 +522,22 @@
                 },
                 success: function(response) {
                     calendar.removeAllEvents();
+                    
+                    // Verificar si hay eventos
+                    if (!response.programmingEvents || response.programmingEvents.length === 0) {
+                        console.log('No se encontraron eventos de programación para los filtros seleccionados');
+                        return;
+                    }
+                    
                     response.programmingEvents.forEach(function(eventData) {
+                        // Validar que el evento tenga los datos mínimos necesarios
+                        if (!eventData.date || !eventData.start_time || !eventData.end_time) {
+                            console.warn('Evento sin datos completos:', eventData);
+                            return; // Saltar este evento
+                        }
+                        
                         var modality = eventData.modality;
-                        var environmentName;
+                        var environmentName = 'Sin ambiente';
                         switch(modality){
                             case 'Complementaria':
                                 environmentName = 'Complementaria';
@@ -529,28 +547,53 @@
                                 break;
                             case null: // Si la modalidad es nula
                             case undefined: // Si no existe la modalidad
-                                environmentName = eventData.activity_name;
+                                environmentName = eventData.activity_name || 'Sin modalidad';
                                 break;
                             default:
-                            environmentName = eventData.environment_instructor_programs[0].environment.name;
+                                if (eventData.environment_instructor_programs && 
+                                    eventData.environment_instructor_programs.length > 0 && 
+                                    eventData.environment_instructor_programs[0].environment) {
+                                    environmentName = eventData.environment_instructor_programs[0].environment.name;
+                                } else {
+                                    environmentName = 'Sin ambiente';
+                                }
                         }
                         
                         var titleWithInitials;
+                        var courseCode = (eventData.course && eventData.course.code) ? eventData.course.code : 'Sin curso';
+                        
                         switch(option) {
                             case 1:
-                                titleWithInitials = eventData.course.code + ' - ' + environmentName;
+                                titleWithInitials = courseCode + ' - ' + environmentName;
                                 break;
                             case 2:
-                                titleWithInitials = eventData.instructor_program_people[0].person.initials + ' - ' + eventData.course.code;
+                                if (eventData.instructor_program_people && 
+                                    eventData.instructor_program_people.length > 0 && 
+                                    eventData.instructor_program_people[0].person && 
+                                    eventData.instructor_program_people[0].person.initials) {
+                                    titleWithInitials = eventData.instructor_program_people[0].person.initials + ' - ' + courseCode;
+                                } else {
+                                    titleWithInitials = 'Sin instructor - ' + courseCode;
+                                }
                                 break;
                             case 3:
-                                titleWithInitials = eventData.instructor_program_people[0].person.initials + ' - ' + environmentName;                               
+                                if (eventData.instructor_program_people && 
+                                    eventData.instructor_program_people.length > 0 && 
+                                    eventData.instructor_program_people[0].person && 
+                                    eventData.instructor_program_people[0].person.initials) {
+                                    titleWithInitials = eventData.instructor_program_people[0].person.initials + ' - ' + environmentName;
+                                } else {
+                                    titleWithInitials = 'Sin instructor - ' + environmentName;
+                                }
                                 break;
                             default:
-                                if (eventData.instructor_program_people.length > 0) {
-                                    titleWithInitials = eventData.instructor_program_people[0].person.initials + ' - ' + eventData.course.code;
+                                if (eventData.instructor_program_people && 
+                                    eventData.instructor_program_people.length > 0 && 
+                                    eventData.instructor_program_people[0].person && 
+                                    eventData.instructor_program_people[0].person.initials) {
+                                    titleWithInitials = eventData.instructor_program_people[0].person.initials + ' - ' + courseCode;
                                 }  else {
-                                    titleWithInitials = eventData.activity_name; // Si no hay persona, solo muestra el nombre de la actividad
+                                    titleWithInitials = eventData.activity_name || 'Sin título'; // Si no hay persona, solo muestra el nombre de la actividad
                                 }
                         }
                                                 
@@ -658,7 +701,11 @@
             // Actualizar el título del <h4>
             $('#titulo').text(titulo);
             @if(auth()->check())
-                var url = "{{ route('sigac.'. getRoleRouteName(Route::currentRouteName()) .'.programming.management.filter') }}";
+                @if(checkRol('sigac.academic_coordinator') || checkRol('superadmin'))
+                    var url = "{{ route('sigac.academic_coordination.programming.management.filter') }}";
+                @else
+                    var url = "{{ route('sigac.'. getRoleRouteName(Route::currentRouteName()) .'.programming.management.filter') }}";
+                @endif
             @else  
                 var url = "{{ route('cefa.sigac.programming.management.filter') }}";
             @endif

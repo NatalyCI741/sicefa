@@ -65,14 +65,27 @@ class ProgrammeController extends Controller
         $user = Auth::user();
         $roles = '';
         if($user){
+            // Primero buscar roles en SIGAC o CEFAMAPS
             $slug  = Role::whereIn('app_id', $app_id)
             ->whereHas('users', function ($query) use ($user) {
                 $query->where('users.id', $user->id);
-            })->pluck('slug')->first();        
+            })->pluck('slug')->first();
+            
+            // Si no se encuentra, verificar si el usuario tiene el rol superadmin
+            if(!$slug){
+                $superadminRole = Role::where('slug', 'superadmin')
+                    ->whereHas('users', function ($query) use ($user) {
+                        $query->where('users.id', $user->id);
+                    })->first();
+                
+                if($superadminRole){
+                    $slug = 'superadmin';
+                }
+            }
     
             if($slug == 'sigac.academic_coordinator' || $slug == 'superadmin'){
                 $roles = 'academic_coordination';
-            }else{
+            }elseif($slug){
                 $roles = Str::replaceFirst('sigac.', '', $slug);
             }
         }
@@ -632,45 +645,62 @@ class ProgrammeController extends Controller
         $filter = $request->input('search');
         $option = $request->input('option');
 
+        // Estados válidos para mostrar en el calendario
+        $validStates = ['Programado', 'Pendiente'];
+
         if ($option == 1) {
 
-            $programmingEvents = InstructorProgram::with('instructor_program_people.person', 'course.program', 'course.municipality.department','environment_instructor_programs.environment','instructor_program_outcomes.learning_outcome','instructor_program_novelties')->whereHas('instructor_program_people.person', function ($query) use ($filter) {
+            $programmingEvents = InstructorProgram::with('instructor_program_people.person', 'course.program', 'course.municipality.department','environment_instructor_programs.environment','instructor_program_outcomes.learning_outcome','instructor_program_novelties')
+            ->whereHas('instructor_program_people.person', function ($query) use ($filter) {
                 $query->where('id', $filter);
             })
-            ->where('state','=','Programado')
+            ->whereIn('state', $validStates)
             ->get();
         } elseif ($option == 2) {
-            $programmingEvents = InstructorProgram::with('instructor_program_people.person', 'course.program', 'course.municipality.department', 'environment_instructor_programs.environment','instructor_program_outcomes.learning_outcome')->whereHas('environment_instructor_programs.environment', function ($query) use ($filter) {
+            $programmingEvents = InstructorProgram::with('instructor_program_people.person', 'course.program', 'course.municipality.department', 'environment_instructor_programs.environment','instructor_program_outcomes.learning_outcome')
+            ->whereHas('environment_instructor_programs.environment', function ($query) use ($filter) {
                 $query->where('id', $filter);
             })
-            ->where('state','=','Programado')
+            ->whereIn('state', $validStates)
             ->get();
         } else {
-            $programmingEvents = InstructorProgram::with('instructor_program_people.person', 'course.program', 'course.municipality.department','environment_instructor_programs.environment','instructor_program_outcomes.learning_outcome')->whereHas('course', function ($query) use ($filter) {
+            $programmingEvents = InstructorProgram::with('instructor_program_people.person', 'course.program', 'course.municipality.department','environment_instructor_programs.environment','instructor_program_outcomes.learning_outcome')
+            ->whereHas('course', function ($query) use ($filter) {
                 $query->where('id', $filter);
             })
-            ->where('state','=','Programado')
+            ->whereIn('state', $validStates)
             ->get();
         }
 
 
         foreach ($programmingEvents as $programmingEvent) {
-            foreach ($programmingEvent->instructor_program_people as $asociacion) {
-                $name = $asociacion->person->fullname;
-            }
-            
-            $parts = explode(' ', $name); // Dividir el nombre completo en palabras individuales
-            $initials = '';
+            // Verificar que existan instructor_program_people y que tengan personas asociadas
+            if ($programmingEvent->instructor_program_people && $programmingEvent->instructor_program_people->count() > 0) {
+                $name = '';
+                foreach ($programmingEvent->instructor_program_people as $asociacion) {
+                    if ($asociacion->person) {
+                        $name = $asociacion->person->fullname;
+                        break; // Tomar el primer nombre disponible
+                    }
+                }
+                
+                if ($name) {
+                    $parts = explode(' ', $name); // Dividir el nombre completo en palabras individuales
+                    $initials = '';
 
-            foreach ($parts as $part) {
-                $initials .= strtoupper(substr($part, 0, 1)); // Tomar la primera letra de cada palabra y convertirla a mayúsculas
-            }
+                    foreach ($parts as $part) {
+                        if (!empty(trim($part))) {
+                            $initials .= strtoupper(substr($part, 0, 1)); // Tomar la primera letra de cada palabra y convertirla a mayúsculas
+                        }
+                    }
 
-            foreach ($programmingEvent->instructor_program_people as $asociacion) {
-                $asociacion->person->initials = $initials; // Agregar las iniciales al objeto de persona en el evento de programación
+                    foreach ($programmingEvent->instructor_program_people as $asociacion) {
+                        if ($asociacion->person) {
+                            $asociacion->person->initials = $initials; // Agregar las iniciales al objeto de persona en el evento de programación
+                        }
+                    }
+                }
             }
-
-            
         }
 
         // Construir una cadena de texto que contenga todas las iniciales
@@ -1283,17 +1313,38 @@ class ProgrammeController extends Controller
             $rol = $u->slug;
         }
         if ($rol == 'sigac.instructor') {
-            $program_request = ProgramRequest::with('person', 'program', 'special_program', 'program_request_documents')
+            $program_request = ProgramRequest::with(['person', 'program', 'special_program', 'program_request_documents', 'program_request_dates' => function ($query) {
+                $query->orderBy('date', 'asc');
+            }])
             ->where('person_id', $person_id)
-            ->where('state', 'Pendiente')
-            ->orWhere('state', 'Cancelado')
+            ->where(function($query) {
+                $query->where('state', 'Pendiente')
+                      ->orWhere('state', 'Cancelado');
+            })
             ->get();
         }elseif ($rol == 'sigac.academic_coordinator' || checkRol('superadmin')) {
-            $program_request = ProgramRequest::with('person', 'program', 'special_program', 'program_request_documents')
-            ->where('state', 'Pendiente')
-            ->orWhere('state', 'Cancelado')
+            $program_request = ProgramRequest::with(['person', 'program', 'special_program', 'program_request_documents', 'program_request_dates' => function ($query) {
+                $query->orderBy('date', 'asc');
+            }])
+            ->where(function($query) {
+                $query->where('state', 'Pendiente')
+                      ->orWhere('state', 'Cancelado');
+            })
             ->get();
         }
+        
+        // Agrupar las fechas por hora de inicio y fin para cada solicitud
+        foreach ($program_request as $request) {
+            if ($request->program_request_dates && $request->program_request_dates->count() > 0) {
+                $groupedDates = $request->program_request_dates->groupBy(function ($date) {
+                    return $date->start_time . '-' . $date->end_time;
+                });
+                $request->groupedDates = $groupedDates;
+            } else {
+                $request->groupedDates = collect(); // Colección vacía en lugar de null
+            }
+        }
+        
         return view('sigac::programming.program_request.table', [
             'titlePage' => trans('Solicitudes de programa'),
             'titleView' => trans('Solicitudes de programa'),
