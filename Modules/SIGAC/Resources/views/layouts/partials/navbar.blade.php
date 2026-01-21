@@ -38,6 +38,9 @@
                     <a href="{{ route('sigac.securitystaff.dashboard') }}" class="nav-link @if(Route::is('sigac.securitystaff.*')) active @endif">{{ trans('sigac::general.Securitystaff') }}</a>
                 </li>
             @endif
+            <li class="nav-item d-none d-sm-inline-block mx-1">
+                <a href="{{ route('sigac.tracking.dashboard') }}" class="nav-link tracking-nav @if(Route::is('sigac.tracking.*')) active @endif" data-route="tracking">{{ trans('sigac::general.Tracking') }}</a>
+            </li>
         @endauth
     </ul>
 

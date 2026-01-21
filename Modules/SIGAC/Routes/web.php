@@ -17,6 +17,7 @@ Route::middleware(['lang'])->group(function () { //Middleware que permite la int
             Route::get('apprentice', 'apprentice_dashboard')->name('sigac.apprentice.dashboard'); // Panel de control de aprendiz (Aprendiz)
             Route::get('support', 'support_dashboard')->name('sigac.support.dashboard'); // Panel de control de apoyo (Apoyo)
             Route::get('securitystaff', 'securitystaff_dashboard')->name('sigac.securitystaff.dashboard'); // Panel de control de apoyo (Apoyo)
+            Route::get('tracking', 'tracking_dashboard')->name('sigac.tracking.dashboard'); // Panel de control de seguimiento (Seguimiento)
 
         });
 
