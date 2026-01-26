@@ -8,7 +8,8 @@
                         <h3 class="card-title">Cargar juicio evaluativo</h3>
                     </div>
                     <div class="card-body">
-                        {!! Form::open([ 'url' => route('sigac.academic_coordination.curriculum_planning.evaluative_judgment.load.store'), 'files' => 'true', 'enctype' => 'multipart/form-data']) !!}
+                        {!! Form::open([ 'url' => route('sigac.academic_coordination.curriculum_planning.evaluative_judgment.load.store'), 'files' => true, 'enctype' => 'multipart/form-data']) !!}
+                            @csrf
                             <div class="form_load" id="form_load">
                                 <div class="form-group">
                                     <div class="input-group">

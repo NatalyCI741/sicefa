@@ -724,50 +724,63 @@ class CurriculumPlanningController extends Controller
 	public function evaluative_judgment_filter(Request $request){
         $person_id = $request->person_id;
         $course_id = $request->course_id;
-		if($person_id):
-            $resultsperson = Person::where('id',$person_id)->get();
-            $rperson = $resultsperson->map(function ($p){
-                $personId = $p->id;
-                $personName = $p->first_name . ' ' . $p->first_last_name . ' ' . $p->second_last_name;
-    
-                return [
-                    'id' => $personId,
-                    'name' => $personName
-                ];
-            })->pluck('name', 'id');
-            if ($request->state) {
-                $state = $request->state;
-                $evaluative_judgments = EvaluativeJudgment::where('course_id',$course_id)->where('person_id',$person_id)->where('state',$state)->get();
-            } else {
-                $evaluative_judgments = EvaluativeJudgment::where('course_id',$course_id)->where('person_id',$person_id)->get();
-            }
-            $apprentices = Person::whereHas('evaluative_judgments', function ($query) use ($course_id) {
-                $query->where('course_id', $course_id);
-            })->get();
-            $rapprentices = $apprentices->map(function ($p){
-                $personId = $p->id;
-                $personName = $p->first_name . ' ' . $p->first_last_name . ' ' . $p->second_last_name;
-    
-                return [
-                    'id' => $personId,
-                    'name' => $personName
-                ];
-            })->pluck('name', 'id');
-			$course = Course::with('program')->findOrFail($course_id);
-			$data = ['evaluative_judgments'=>$evaluative_judgments,
-            'course'=>$course,
-            'apprentices'=>$rapprentices,
-            'resultsperson'=>$rperson,
-            'state'=>$state,
+        $state = $request->state ?? null;
+
+        if (empty($course_id)) {
+            return response('<div class="alert alert-warning">Seleccione un curso.</div>', 200);
+        }
+        
+        // Construir la consulta base
+        $query = EvaluativeJudgment::where('course_id', $course_id)
+            ->with(['person.apprentices', 'learning_outcome.competencie']);
+        
+        // Aplicar filtros
+        if ($person_id) {
+            $query->where('person_id', $person_id);
+        }
+        
+        if ($state) {
+            $query->where('state', $state);
+        }
+        
+        $evaluative_judgments = $query->get();
+        
+        // Obtener aprendices que tienen juicios evaluativos para este curso
+        $apprentices = Person::whereHas('evaluative_judgments', function ($query) use ($course_id) {
+            $query->where('course_id', $course_id);
+        })->get();
+        
+        $rapprentices = $apprentices->map(function ($p){
+            $personId = $p->id;
+            $personName = $p->first_name . ' ' . $p->first_last_name . ' ' . $p->second_last_name;
+
+            return [
+                'id' => $personId,
+                'name' => $personName
+            ];
+        })->pluck('name', 'id');
+        
+        $course = Course::with('program')->findOrFail($course_id);
+        $data = [
+            'evaluative_judgments' => $evaluative_judgments,
+            'course' => $course,
+            'apprentices' => $rapprentices,
+            'selected_person_id' => $person_id,
+            'state' => $state
         ];
-            return view('sigac::curriculum_planning.evaluative_judgment.table',$data);
-        endif;
+
+        return view('sigac::curriculum_planning.evaluative_judgment.table', $data);
 	}
 
 	public function evaluative_judgment_search(Request $request){
         $course_id = $request->course_id;
 		if($course_id):
-            $evaluative_judgments = EvaluativeJudgment::where('course_id',$course_id)->get();
+            // Cargar juicios evaluativos con todas las relaciones necesarias
+            $evaluative_judgments = EvaluativeJudgment::where('course_id', $course_id)
+                ->with(['person.apprentices', 'learning_outcome.competencie'])
+                ->get();
+            
+            // Obtener aprendices que tienen juicios evaluativos para este curso
             $apprentices = Person::whereHas('evaluative_judgments', function ($query) use ($course_id) {
                 $query->where('course_id', $course_id);
             })->get();
@@ -781,18 +794,26 @@ class CurriculumPlanningController extends Controller
                     'name' => $personName
                 ];
             })->pluck('name', 'id');
+			
 			$course = Course::with('program')->findOrFail($course_id);
-			$data = ['evaluative_judgments'=>$evaluative_judgments,'course'=>$course,'apprentices'=>$rapprentices];
-            return view('sigac::curriculum_planning.evaluative_judgment.table',$data);
+			$data = [
+				'evaluative_judgments' => $evaluative_judgments,
+				'course' => $course,
+				'apprentices' => $rapprentices,
+				'selected_person_id' => null,
+				'state' => null
+			];
+            return view('sigac::curriculum_planning.evaluative_judgment.table', $data);
         else:
-            return '<div class="row d-flex justify-content-center"><span class="h5 text-danger">No se encontró registros</span><div>';
+            return '<div class="alert alert-warning mx-3">Seleccione un curso para consultar los juicios evaluativos.</div>';
         endif;
 	}
 
-    public function evaluative_judgment_index () 
+    public function evaluative_judgment_index ()
     {
-        $courses = Course::orderBy('code','Asc')->get()->mapWithKeys(function ($course) {
-            return [$course->id => $course->program->name . ' - ' . $course->code];
+        $courses = Course::orderBy('code', 'Asc')->get()->mapWithKeys(function ($course) {
+            $label = ($course->program ? $course->program->name : 'Sin programa') . ' - ' . $course->code;
+            return [$course->id => $label];
         });
         return view('sigac::curriculum_planning.evaluative_judgment.index')->with(['titlePage' => 'Consultar juicio evaluativo',
         'titleView' => 'Consultar juicio evaluativo',
@@ -800,105 +821,119 @@ class CurriculumPlanningController extends Controller
     }
 
     /* Registrar aprendices a partir de un archivo */
-    public function evaluative_judgment_store(Request $request){
-        ini_set('max_execution_time', 3000); // Ampliar el tiempo máximo de la ejecución del proceso en el servidor
+    public function evaluative_judgment_store(Request $request)
+    {
+        ini_set('max_execution_time', 3000);
         $validator = Validator::make($request->all(),
-            ['archivo'  => 'required'],
-            ['archivo.required'  => 'El archivo es requerido.']
+            ['archivo' => 'required|file'],
+            ['archivo.required' => 'El archivo es requerido.', 'archivo.file' => 'Debe enviar un archivo válido.']
         );
-        if($validator->fails()){
-            return back()->withErrors($validator)->withInput()->with(['message'=>'Ocurrió un error con el formulario.', 'typealert'=>'danger']);
-        }else{
-            $path = $request->file('archivo'); // Obtener ubicación temporal del archivo en el servidor
-            $array = Excel::toArray(new ApprenticeLearningOutcomeImport, $path); // Convertir el contenido del archivo excel en una arreglo de arreglos
+        if ($validator->fails()) {
+            return back()->withErrors($validator)->withInput()->with(['message' => 'Ocurrió un error con el formulario.', 'typealert' => 'danger']);
+        }
+
+        try {
+            $path = $request->file('archivo');
+            $array = Excel::toArray(new ApprenticeLearningOutcomeImport, $path);
+
+            if (empty($array[0]) || !isset($array[0][1][2])) {
+                return back()->with('error', 'El archivo no tiene el formato esperado. Verifique que sea la plantilla de juicios evaluativos.')->with('typealert', 'danger');
+            }
+
             $course_code = $array[0][1][2];
-            $course_start_l = $array[0][6][2];
-            $start_l = date('Y-m-d', strtotime('1899-12-30 + '. $course_start_l . 'days'));
-            $course_end_p = $array[0][7][2];
-            $end_p = date('Y-m-d', strtotime('1899-12-30 + '. $course_end_p . 'days'));
+            $course = Course::where('code', $course_code)->first();
+            if (!$course) {
+                return back()->with('error', 'No existe un curso con código "' . $course_code . '". Cargue primero el curso o use un archivo del formato correcto.')->with('typealert', 'danger');
+            }
 
-            $course_start_p = date('Y-m-d', strtotime('-6 months', strtotime($end_p)));
-            $course_end_l = date('Y-m-d', strtotime('-1 days', strtotime($course_start_p)));
+            $course_start_l = $array[0][6][2] ?? null;
+            $course_end_p = $array[0][7][2] ?? null;
+            if ($course_start_l !== null && $course_end_p !== null) {
+                $end_p = date('Y-m-d', strtotime('1899-12-30 + ' . (int) $course_end_p . ' days'));
+                $course_start_p = date('Y-m-d', strtotime('-6 months', strtotime($end_p)));
+                $course_end_l = date('Y-m-d', strtotime('-1 day', strtotime($course_start_p)));
+                $course->start_production_date = $course_start_p;
+                $course->school_end_date = $course_end_l;
+                $course->save();
+            }
 
-            $apprentices_data = array_splice($array[0], 12, count($array[0])); // Obtener solo los registros de los datos de los aprendices
-            try {
-                
-                // Recorrer datos y relizar registros
-                $countstate = 0;
-                foreach($apprentices_data as $data){
-                    $document_number = $data[1];
-                    $learning_outcome = explode(" - ", $data[6]); // Dividir la cadena por el guión ('-')
-                    if ($learning_outcome) {
-                        if (count($learning_outcome) > 1) {
-                            // Si hay más de una parte después de dividir por el guión
-                            $name_learning = trim(preg_replace('/^[0-9\s\-\x{2022}\x{0095}\t]+/u', '', $learning_outcome[1])); // Eliminar números y espacios al principio de la cadena
-                        } else {
-                            // Si no hay un guión, entonces tomar el nombre completo sin modificar
-                            $name_learning = trim($learning_outcome[0]);
-                        }
-                        $state = $data[7];
-                        $learning_outcome = LearningOutcome::where('name', '=', $name_learning)->first();
-                        
-                        if ($learning_outcome) {
-                            $learning_outcome_id = $learning_outcome->id;
+            $apprentices_data = array_splice($array[0], 12, count($array[0]));
+            $course_id = $course->id;
+            $saved = 0;
+            $errors = [];
 
-                            $course = Course::where('code',$course_code)->first();
-                            $course->start_production_date = $course_start_p;
-                            $course->school_end_date = $course_end_l;
-                            $course->save();
-                            // Modificar fechas del curso
-                            // guardar curso
-                            if ($course) {
-                                $course_id = $course->id;
-                                $person = Person::where('document_number',$document_number)->first();
-                                $person_id = $person->id;
-                                $evaluative_judgments = EvaluativeJudgment::where('person_id',$person_id)->where('learning_outcome_id',$learning_outcome_id)->where('course_id',$course_id)->first();
-                                switch ($state) {
-                                    case 'APROBADO':
-                                        $status = 'Aprobado';
-                                        break;
-                                    case 'POR EVALUAR':
-                                        $status = 'Pendiente';
-                                        break;
-                                    case 'NO APROBADO':
-                                        $status = 'No Aprobado';
-                                        break;
-                                    
-                                    default:
-                                        $status = 'Pendiente';
-                                        break;
-                                }
-                                if ($evaluative_judgments) {
-                                    
-                                    $evaluative_judgments->state = $status;
-                                    $evaluative_judgments->save();
-                                } else {
-                                    $evaluative_judgments = new EvaluativeJudgment;
-                                    $evaluative_judgments->person_id = $person_id;
-                                    $evaluative_judgments->course_id = $course_id;
-                                    $evaluative_judgments->learning_outcome_id = $learning_outcome_id;
-                                    $evaluative_judgments->state = $status;
-                                    $evaluative_judgments->save();
-                                }
-                            }
-                            if ($state = "APROBADO") {
-                                $instructor_program_outcomes = InstructorProgramOutcome::where('learning_outcome_id',$learning_outcome_id)->get();
-                                
-                                foreach ($instructor_program_outcomes as $instructor_program_outcome) {
-                                    $instructor_program_outcome->state = 'Evaluado';
-                                    $instructor_program_outcome->save();                                
-                                }
-                            }
-                        }
-                    }
-                    $countstate++;
+            foreach ($apprentices_data as $idx => $data) {
+                $document_number = $data[1] ?? null;
+                $lo_raw = $data[6] ?? null;
+                $state_raw = $data[7] ?? null;
+                if ($document_number === null || $lo_raw === null || $state_raw === null) {
+                    continue;
                 }
-                
-                return back()->with('success', 'Se cargaron '.$countstate.' juicios evaluativos exitosamente.')->with('typealert', 'success');
-            } catch (Exception $e) {
-                return back()->with('error', 'Ocurrio un error en la importación y/o registro de datos del archivo excel cargado. <hr> <strong>Error: </strong> ('.$e->getMessage().').')->with('typealert', 'danger');
-             }
 
+                $learning_outcome_parts = explode(' - ', (string) $lo_raw);
+                if (count($learning_outcome_parts) > 1) {
+                    $name_learning = trim(preg_replace('/^[0-9\s\-\x{2022}\x{0095}\t]+/u', '', $learning_outcome_parts[1]));
+                } else {
+                    $name_learning = trim($learning_outcome_parts[0] ?? '');
+                }
+                if ($name_learning === '') {
+                    continue;
+                }
+
+                $learning_outcome = LearningOutcome::where('name', $name_learning)->first();
+                if (!$learning_outcome) {
+                    continue;
+                }
+
+                $person = Person::where('document_number', $document_number)->first();
+                if (!$person) {
+                    continue;
+                }
+
+                $state = strtoupper(trim((string) $state_raw));
+                switch ($state) {
+                    case 'APROBADO':
+                        $status = 'Aprobado';
+                        break;
+                    case 'NO APROBADO':
+                        $status = 'No Aprobado';
+                        break;
+                    case 'POR EVALUAR':
+                    default:
+                        $status = 'Pendiente';
+                        break;
+                }
+
+                $ej = EvaluativeJudgment::where('person_id', $person->id)
+                    ->where('learning_outcome_id', $learning_outcome->id)
+                    ->where('course_id', $course_id)
+                    ->first();
+
+                if ($ej) {
+                    $ej->state = $status;
+                    $ej->save();
+                } else {
+                    EvaluativeJudgment::create([
+                        'person_id' => $person->id,
+                        'course_id' => $course_id,
+                        'learning_outcome_id' => $learning_outcome->id,
+                        'state' => $status,
+                    ]);
+                }
+                $saved++;
+
+                if ($status === 'Aprobado') {
+                    InstructorProgramOutcome::where('learning_outcome_id', $learning_outcome->id)
+                        ->update(['state' => 'Evaluado']);
+                }
+            }
+
+            return redirect()
+                ->route('sigac.academic_coordination.curriculum_planning.evaluative_judgment.index', ['course_id' => $course_id])
+                ->with('success', 'Se cargaron ' . $saved . ' juicios evaluativos para el curso ' . $course->code . ' ' . (optional($course->program)->name ?? '') . '.')
+                ->with('typealert', 'success');
+        } catch (Exception $e) {
+            return back()->with('error', 'Ocurrió un error en la importación. <strong>Error:</strong> ' . $e->getMessage())->with('typealert', 'danger');
         }
     }
     

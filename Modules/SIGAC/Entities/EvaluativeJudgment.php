@@ -14,7 +14,7 @@ class EvaluativeJudgment extends Model implements Auditable
     use \OwenIt\Auditing\Auditable; // Seguimientos de cambios realizados BD
     use HasFactory;
 
-    protected $fillable = [];
+    protected $fillable = ['person_id', 'course_id', 'learning_outcome_id', 'state'];
 
     protected $dates = ['deleted_at']; // Atributos que deben ser tratados como objetos Carbon
 

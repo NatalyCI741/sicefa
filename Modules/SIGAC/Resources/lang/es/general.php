@@ -9,7 +9,6 @@ return [
     'Apprentice'           => 'Aprendiz',
     'Support'              => 'Apoyo',
     'Securitystaff'        => 'Personal Seguridad',
-    'Tracking'              => 'Seguimiento',
     'Log In'               => 'Iniciar Sesión',
     'Internacionalization' => 'Internacionalización',
     'English'              => 'Inglés',
